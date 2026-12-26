@@ -544,6 +544,95 @@ end
 
 
 
+-- [ID] MAGNET (menjadi bagian dari Auto Farm): selama Auto Farm berjalan,
+-- Coin & Candy di sekitar player (radius MAGNET_RADIUS) ditarik otomatis.
+-- Object dianggap target kalau namanya, atau nama parent/ancestor-nya (sampai
+-- 4 tingkat), mengandung salah satu kata di MAGNET_WORDS (huruf besar/kecil
+-- tidak berpengaruh). Semua dibungkus pcall supaya error di magnet TIDAK
+-- pernah menghentikan Auto Farm.
+local MAGNET_RADIUS = 80
+local MAGNET_INTERVAL = 0.2
+local MAGNET_WORDS = {
+    "coin", "money", "cash", "gold", "gem", "token", "bill", "dollar", "currency",
+    "candy", "candies", "sweet", "lollipop", "lolly", "treat", "sugar",
+}
+local magnetDebugDone = false
+local magnetErrorShown = false
+
+
+local function hasMagnetWord(name)
+    name = name:lower()
+    for _, word in ipairs(MAGNET_WORDS) do
+        if name:find(word, 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
+
+local function isMagnetTarget(part)
+    local obj = part
+    for _ = 1, 4 do
+        if not obj or obj == workspace then
+            break
+        end
+        if hasMagnetWord(obj.Name) then
+            return true
+        end
+        obj = obj.Parent
+    end
+    return false
+end
+
+
+local function magnetStep()
+    local ok, err = pcall(function()
+        local char = LocalPlayer.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        if not root then
+            return
+        end
+        local parts = workspace:GetPartBoundsInRadius(root.Position, MAGNET_RADIUS)
+        local found = 0
+        local seen, seenList = {}, {}
+        for _, part in ipairs(parts) do
+            if not part:IsDescendantOf(char) then
+                if isMagnetTarget(part) then
+                    found += 1
+                    pcall(function()
+                        if firetouchinterest then
+                            firetouchinterest(root, part, 0)
+                            firetouchinterest(root, part, 1)
+                        end
+                        if not part.Anchored then
+                            part.CFrame = root.CFrame
+                        end
+                    end)
+                elseif not magnetDebugDone then
+                    local label = (part.Parent and part.Parent.Name or "?") .. " > " .. part.Name
+                    if not seen[label] and #seenList < 25 then
+                        seen[label] = true
+                        table.insert(seenList, label)
+                    end
+                end
+            end
+        end
+        -- [ID] Debug sekali: kalau tidak ada target, tampilkan nama object di
+        -- sekitar (lihat console F9) supaya daftar kata bisa disesuaikan.
+        if found == 0 and not magnetDebugDone then
+            magnetDebugDone = true
+            warn("[shingen] Magnet: tidak ada coin/candy di sekitar. Object terdekat: "
+                .. table.concat(seenList, " | "))
+        end
+    end)
+    if not ok and not magnetErrorShown then
+        magnetErrorShown = true
+        warn("[shingen] Magnet error (Auto Farm tetap jalan):", err)
+    end
+end
+
+
 local autoFarmRunning = false
 local function startAutoFarm()
     if autoFarmRunning then return end
@@ -669,11 +758,6 @@ hum:ChangeState(Enum.HumanoidStateType.Physics)
                     timer += dt
                     grabTimer = 0
                 end
-                if timer > 60 then
-                    hum.Health = 0
-                    timer = 0
-                    numChunks = 0
-                end
                 if grabTimer > 15 then
                     size.Value = LocalPlayer.Upgrades.MaxSize.Value
                 end
@@ -762,8 +846,16 @@ hum:ChangeState(Enum.HumanoidStateType.Physics)
             task.spawn(onCharAdd, LocalPlayer.CharacterAdded:Wait())
         end
         local charAddConn = LocalPlayer.CharacterAdded:Connect(onCharAdd)
+        local magnetTimer = 0
+        magnetDebugDone = false
         while autofarm do
             local dt = task.wait()
+            -- [ID] Magnet ikut berjalan selama Auto Farm aktif.
+            magnetTimer += dt
+            if magnetTimer >= MAGNET_INTERVAL then
+                magnetTimer = 0
+                magnetStep()
+            end
             if workspace:FindFirstChild("Loading") then
                 workspace.Loading:Destroy()
             end
@@ -943,56 +1035,6 @@ autoSection:CreateButton("OFF", function()
     autoSaveConfig()
 end)
 
-
--- [ID] MAGNET: menarik Coin & Candy di sekitar player (radius MAGNET_RADIUS).
--- Hanya object yang namanya (atau nama parent-nya) mengandung "coin" / "candy".
--- Hidup/mati lewat tombol toggle "Magnet" di panel (awalnya mati).
-local MAGNET_RADIUS = 60
-local MAGNET_INTERVAL = 0.3
-local magnetOn = false
-
-
-local function isMagnetTarget(part)
-    local name = part.Name:lower()
-    local parentName = part.Parent and part.Parent.Name:lower() or ""
-    return name:find("coin") or name:find("candy") or name:find("candies")
-        or parentName:find("coin") or parentName:find("candy") or parentName:find("candies")
-end
-
-
-task.spawn(function()
-    while true do
-        task.wait(MAGNET_INTERVAL)
-        if magnetOn then
-            local char = LocalPlayer.Character
-            local root = char and char:FindFirstChild("HumanoidRootPart")
-            if root then
-                local ok, parts = pcall(function()
-                    return workspace:GetPartBoundsInRadius(root.Position, MAGNET_RADIUS)
-                end)
-                if ok and parts then
-                    for _, part in ipairs(parts) do
-                        if not part:IsDescendantOf(char) and isMagnetTarget(part) then
-                            pcall(function()
-                                if firetouchinterest then
-                                    firetouchinterest(root, part, 0)
-                                    firetouchinterest(root, part, 1)
-                                elseif not part.Anchored then
-                                    part.CFrame = root.CFrame
-                                end
-                            end)
-                        end
-                    end
-                end
-            end
-        end
-    end
-end)
-
-
-autoSection:CreateToggle("Magnet", function(state)
-    magnetOn = state
-end)
 
 
 -- Countdown berulang setiap 01:33:00.
